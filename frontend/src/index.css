@@ -597,12 +597,11 @@ h1 {
   align-items: center;
   justify-content: center;
   padding: 48px 64px 112px;
+  container-type: size;
 }
 
-.lightbox img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+.lightbox-slide img {
+  background-size: 100% 100%;
 }
 
 .lightbox button {

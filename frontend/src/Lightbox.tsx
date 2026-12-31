@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react'
 import type { Image } from './api'
+import { LightboxImage } from './LightboxImage'
 import { SimilarImages } from './SimilarImages'
 
 const SWIPE_PX = 50
@@ -163,12 +164,7 @@ export function Lightbox({ images, index, onIndex, onOpenSimilar, onClose }: Pro
             className="lightbox-slide"
             style={{ left: `${slide.position * 100}%` }}
           >
-            <img
-              src={slide.image.url}
-              alt={slide.position === anchor.position ? (slide.image.original_filename ?? '') : ''}
-              aria-hidden={slide.position !== anchor.position}
-              onClick={(e) => e.stopPropagation()}
-            />
+            <LightboxImage image={slide.image} current={slide.position === anchor.position} />
           </div>
         ))}
       </div>
