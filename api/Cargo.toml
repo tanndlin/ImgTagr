@@ -17,7 +17,9 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 img-parts = "0.4.0"
 kamadak-exif = "0.6.1"
 object_store = { version = "0.14.2", features = ["aws"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-24"] }
 rand = "0.10.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"

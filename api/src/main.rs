@@ -1,4 +1,5 @@
 mod download;
+mod embeddings;
 mod error;
 mod images;
 mod input;
@@ -7,7 +8,7 @@ mod profiles;
 mod stats;
 mod tags;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Router,
@@ -17,6 +18,7 @@ use axum::{
 use object_store::{ObjectStore, aws::AmazonS3Builder};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tanlogs_client::TanLogsLayer;
+use tokio::sync::Notify;
 use tower_http::{
     cors::CorsLayer,
     trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer},
@@ -29,6 +31,7 @@ pub struct AppState {
     pool: PgPool,
     store: Arc<dyn ObjectStore>,
     media_base_url: String,
+    embed_wake: Arc<Notify>,
 }
 
 async fn health() -> &'static str {
@@ -75,7 +78,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         store,
         media_base_url: media_base_url.trim_end_matches('/').to_string(),
+        embed_wake: Arc::new(Notify::new()),
     };
+
+    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models".into());
+    embeddings::spawn_worker(state.clone(), PathBuf::from(model_dir));
 
     let app = Router::new()
         .route("/api/health", get(health))
@@ -92,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .layer(DefaultBodyLimit::max(images::MAX_UPLOAD_BYTES)),
         )
         .route("/api/images/{id}", patch(images::update))
+        .route("/api/images/{id}/similar", get(images::similar))
         .route("/api/images/stats", get(images::stats))
         .route("/api/images/delete", post(images::delete))
         .route("/api/images/download", post(download::download))

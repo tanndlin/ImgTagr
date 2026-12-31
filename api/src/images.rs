@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{Multipart, Path as UrlPath, Query, State},
@@ -15,7 +17,7 @@ use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::{
-    AppState,
+    AppState, embeddings,
     error::ApiError,
     input::{limit_images, parse_ids, require_ids},
     processing,
@@ -27,6 +29,8 @@ pub const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 const MAX_DELETE_IMAGES: usize = 500;
 const DEFAULT_PAGE_SIZE: i64 = 100;
 const MAX_PAGE_SIZE: i64 = 200;
+const DEFAULT_SIMILAR: usize = 24;
+const MAX_SIMILAR: usize = 100;
 const MAX_FILENAME_CHARS: usize = 255;
 
 const SELECT_COLUMNS: &str = "id, storage_key, thumbnail_key, original_filename, content_type, \
@@ -66,6 +70,19 @@ pub struct Stats {
     image_count: i64,
     total_bytes: i64,
     untagged_count: i64,
+}
+
+#[derive(Deserialize)]
+pub struct SimilarParams {
+    limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct SimilarImage {
+    #[serde(flatten)]
+    image: ImageDto,
+    /// Cosine similarity, at most 1.
+    score: f32,
 }
 
 #[derive(Deserialize)]
@@ -288,6 +305,53 @@ pub async fn list(
     }))
 }
 
+/// The profile's images that look most like this one, best match first.
+pub async fn similar(
+    State(state): State<AppState>,
+    profile: Profile,
+    UrlPath(id): UrlPath<Uuid>,
+    Query(params): Query<SimilarParams>,
+) -> Result<Json<Vec<SimilarImage>>, ApiError> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM images WHERE id = $1 AND profile_id = $2)",
+    )
+    .bind(id)
+    .bind(profile.id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !exists {
+        return Err(ApiError::not_found("image not found"));
+    }
+
+    let limit = params
+        .limit
+        .unwrap_or(DEFAULT_SIMILAR)
+        .clamp(1, MAX_SIMILAR);
+    let nearest = embeddings::nearest(&state.pool, profile.id, id, limit)
+        .await?
+        .ok_or_else(|| ApiError::conflict("image hasn't been analyzed yet"))?;
+
+    let ids: Vec<Uuid> = nearest.iter().map(|(id, _)| *id).collect();
+    let rows: Vec<ImageRow> = sqlx::query_as(&format!(
+        "SELECT {SELECT_COLUMNS} FROM images WHERE id = ANY($1) ORDER BY array_position($1, id)"
+    ))
+    .bind(ids)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let scores: HashMap<Uuid, f32> = nearest.into_iter().collect();
+    let images = to_dtos(&state, rows).await?;
+    Ok(Json(
+        images
+            .into_iter()
+            .map(|image| SimilarImage {
+                score: scores[&image.id],
+                image,
+            })
+            .collect(),
+    ))
+}
+
 pub async fn stats(
     State(state): State<AppState>,
     profile: Profile,
@@ -393,10 +457,13 @@ pub async fn upload(
     .await?;
 
     match inserted {
-        Some(row) => Ok((
-            StatusCode::CREATED,
-            Json(ImageDto::from_row(row, &state.media_base_url, Vec::new())),
-        )),
+        Some(row) => {
+            state.embed_wake.notify_one();
+            Ok((
+                StatusCode::CREATED,
+                Json(ImageDto::from_row(row, &state.media_base_url, Vec::new())),
+            ))
+        }
         None => {
             let existing = find_by_sha(&state, profile.id, &sha256)
                 .await?

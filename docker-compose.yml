@@ -64,7 +64,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-imgtagr}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-imgtagr-secret}
       MEDIA_BASE_URL: /media
+      MODEL_DIR: /models
       TANLOGS_ADDR: ${TANLOGS_ADDR:-host.docker.internal:1337}
+    volumes:
+      - model-data:/models
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -86,3 +89,4 @@ services:
 volumes:
   db-data:
   s3-data:
+  model-data:

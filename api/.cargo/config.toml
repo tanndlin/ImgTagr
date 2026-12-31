@@ -1,0 +1,3 @@
+# ONNX Runtime is linked from this cache, so it has to persist alongside target/ in CI.
+[env]
+ORT_CACHE_DIR = { value = "target/ort", relative = true }
