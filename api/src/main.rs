@@ -3,10 +3,12 @@ mod embeddings;
 mod error;
 mod images;
 mod input;
+mod models;
 mod processing;
 mod profiles;
 mod stats;
 mod tags;
+mod text;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -32,6 +34,7 @@ pub struct AppState {
     store: Arc<dyn ObjectStore>,
     media_base_url: String,
     embed_wake: Arc<Notify>,
+    text: Arc<text::TextEncoder>,
 }
 
 async fn health() -> &'static str {
@@ -74,15 +77,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let media_base_url = std::env::var("MEDIA_BASE_URL").unwrap_or_else(|_| "/media".into());
 
+    let model_dir: PathBuf = std::env::var("MODEL_DIR")
+        .unwrap_or_else(|_| "models".into())
+        .into();
+
     let state = AppState {
         pool,
         store,
         media_base_url: media_base_url.trim_end_matches('/').to_string(),
         embed_wake: Arc::new(Notify::new()),
+        text: text::TextEncoder::start(model_dir.clone()),
     };
 
-    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models".into());
-    embeddings::spawn_worker(state.clone(), PathBuf::from(model_dir));
+    embeddings::spawn_worker(state.clone(), model_dir);
 
     let app = Router::new()
         .route("/api/health", get(health))

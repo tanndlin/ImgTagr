@@ -7,6 +7,7 @@ const params = () => new URLSearchParams(window.location.search)
 const readTagsParam = () => params().get('tags')?.split(',').filter(Boolean) ?? []
 const readSearchParam = () => params().get('q') ?? ''
 const readUntaggedParam = () => params().has('untagged')
+const readSmartParam = () => params().has('smart')
 
 function readSortParam(): Sort {
   const sort = params().get('sort')
@@ -21,10 +22,11 @@ function setParam(search: URLSearchParams, name: string, value: string | undefin
   }
 }
 
-function writeParams({ tagIds, search, untagged, sort }: Filter) {
+function writeParams({ tagIds, search, smart, untagged, sort }: Filter) {
   const next = params()
   setParam(next, 'tags', tagIds.length ? tagIds.join(',') : undefined)
   setParam(next, 'q', search || undefined)
+  setParam(next, 'smart', smart ? '' : undefined)
   setParam(next, 'untagged', untagged ? '' : undefined)
   setParam(next, 'sort', sort === DEFAULT_SORT ? undefined : sort)
 
@@ -36,18 +38,19 @@ function writeParams({ tagIds, search, untagged, sort }: Filter) {
   )
 }
 
-export const filterKey = ({ tagIds, search, untagged, sort }: Filter) =>
-  `${tagIds.join(',')}|${search}|${untagged}|${sort}`
+export const filterKey = ({ tagIds, search, smart, untagged, sort }: Filter) =>
+  `${tagIds.join(',')}|${search}|${smart}|${untagged}|${sort}`
 
 export function useFilter() {
   const [tagIds, setTagIds] = useState<string[]>(readTagsParam)
   const [searchInput, setSearchInput] = useState(readSearchParam)
   const [search, setSearch] = useState(searchInput)
+  const [smart, setSmart] = useState(readSmartParam)
   const [untagged, setUntagged] = useState(readUntaggedParam)
   const [sort, setSort] = useState(readSortParam)
   const filter = useMemo(
-    () => ({ tagIds, search, untagged, sort }),
-    [tagIds, search, untagged, sort],
+    () => ({ tagIds, search, smart, untagged, sort }),
+    [tagIds, search, smart, untagged, sort],
   )
 
   useEffect(() => {
@@ -69,6 +72,8 @@ export function useFilter() {
     setUntagged((prev) => !prev)
   }
 
+  const toggleSmart = () => setSmart((prev) => !prev)
+
   function clearTags() {
     setTagIds([])
     setUntagged(false)
@@ -80,6 +85,7 @@ export function useFilter() {
     setSearchInput,
     setSort,
     setTagIds,
+    toggleSmart,
     toggleTag,
     toggleUntagged,
     clearTags,

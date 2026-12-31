@@ -389,6 +389,30 @@ h1 {
   margin: 24px 0 0;
 }
 
+.smart {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.smart:hover {
+  border-color: var(--accent);
+}
+
+.smart[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sort:disabled {
+  opacity: 0.5;
+}
+
 .tag-filter ul {
   display: contents;
   list-style: none;

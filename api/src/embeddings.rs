@@ -1,35 +1,35 @@
 use std::{
     collections::HashSet,
-    error::Error,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use futures_util::StreamExt;
 use image::{DynamicImage, imageops::FilterType};
 use object_store::{ObjectStoreExt, path::Path as StorePath};
-use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
-    value::Tensor,
-};
-use sha2::{Digest, Sha256};
+use ort::{session::Session, value::Tensor};
 use sqlx::PgPool;
-use tokio::{io::AsyncWriteExt, time::timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::{AppState, error::ApiError};
+use crate::{
+    AppState,
+    error::ApiError,
+    models::{self, BoxError, ModelFile, dot, normalize},
+};
 
-const MODEL: &str = "ViT-B-16-SigLIP2__webli";
-const MODEL_URL: &str = "https://huggingface.co/immich-app/ViT-B-16-SigLIP2__webli/resolve/5f3fc29104ebcf51e9d893af57604badd51a3ea6/visual/model.onnx";
-const MODEL_SHA256: &str = "fee10c729875dd203d94f396ac3d664e301d39c977ef6d92e7f467a2a716f0b0";
+pub const MODEL: &str = "ViT-B-16-SigLIP2__webli";
+const MODEL_FILE: ModelFile = ModelFile {
+    name: "ViT-B-16-SigLIP2__webli.onnx",
+    remote_path: "visual/model.onnx",
+    sha256: "fee10c729875dd203d94f396ac3d664e301d39c977ef6d92e7f467a2a716f0b0",
+};
 const INPUT_SIZE: u32 = 224;
 
 const BATCH: i64 = 32;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const UNLOAD_AFTER: Duration = Duration::from_secs(300);
 
-type BoxError = Box<dyn Error + Send + Sync>;
 type Model = Arc<Mutex<Session>>;
 
 /// Embeds every image that has no vector from the current model, then waits for uploads.
@@ -141,54 +141,9 @@ async fn save(pool: &PgPool, image_id: Uuid, embedding: &[f32]) -> Result<(), sq
 }
 
 async fn load_model(dir: &Path) -> Result<Model, BoxError> {
-    let path = dir.join(format!("{MODEL}.onnx"));
-    if !tokio::fs::try_exists(&path).await? {
-        download_model(dir, &path).await?;
-    }
-
-    let session = tokio::task::spawn_blocking(move || open_session(&path)).await??;
+    let path = models::fetch(dir, &MODEL_FILE).await?;
+    let session = tokio::task::spawn_blocking(move || models::open_session(&path)).await??;
     Ok(Arc::new(Mutex::new(session)))
-}
-
-async fn download_model(dir: &Path, path: &Path) -> Result<(), BoxError> {
-    tracing::info!("downloading {MODEL}");
-    tokio::fs::create_dir_all(dir).await?;
-    let partial = path.with_extension("partial");
-    let mut file = tokio::fs::File::create(&partial).await?;
-    let mut hasher = Sha256::new();
-    let mut body = reqwest::get(MODEL_URL)
-        .await?
-        .error_for_status()?
-        .bytes_stream();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        hasher.update(&chunk);
-        file.write_all(&chunk).await?;
-    }
-
-    file.sync_all().await?;
-    drop(file);
-
-    let sha256 = hex::encode(hasher.finalize());
-    if sha256 != MODEL_SHA256 {
-        return Err(format!("downloaded model has unexpected sha256 {sha256}").into());
-    }
-
-    tokio::fs::rename(&partial, path).await?;
-    Ok(())
-}
-
-/// Uses half the cores so a backfill doesn't starve requests.
-fn open_session(path: &Path) -> Result<Session, BoxError> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
-    let environment = ort::init().with_telemetry(false).build()?;
-    let mut builder = Session::builder(&environment)
-        .map_err(|e| e.to_string())?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| e.to_string())?
-        .with_intra_threads(threads)
-        .map_err(|e| e.to_string())?;
-    Ok(builder.commit_from_file(path).map_err(|e| e.to_string())?)
 }
 
 fn embed(session: &mut Session, img: &DynamicImage) -> Result<Vec<f32>, BoxError> {
@@ -210,16 +165,6 @@ fn pixels(img: &DynamicImage) -> Vec<f32> {
                 .map(move |p| f32::from(p[channel]) / 127.5 - 1.0)
         })
         .collect()
-}
-
-fn normalize(vector: &[f32]) -> Vec<f32> {
-    let length = dot(vector, vector).sqrt();
-    vector.iter().map(|x| x / length).collect()
-}
-
-/// Cosine similarity, since stored vectors have length 1.
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// The profile's images closest to `image_id`, best first. None if it has no embedding yet.
@@ -246,7 +191,8 @@ pub async fn nearest(
     Ok(Some(rank(&target, &embeddings, limit)))
 }
 
-fn rank(target: &[f32], embeddings: &[(Uuid, Vec<f32>)], limit: usize) -> Vec<(Uuid, f32)> {
+/// The ids of the embeddings closest to `target` and how close they are, best first.
+pub fn rank(target: &[f32], embeddings: &[(Uuid, Vec<f32>)], limit: usize) -> Vec<(Uuid, f32)> {
     let mut scored: Vec<(Uuid, f32)> = embeddings
         .iter()
         .map(|(id, embedding)| (*id, dot(target, embedding)))

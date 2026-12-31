@@ -96,6 +96,11 @@ export function useImages(filter: Filter) {
   // An image sorting past the loaded end arrives with a later page instead
   function placeImage(image: Image) {
     setImages((prev) => {
+      // Only the API can rank smart search results, so keep their order
+      if (filterRef.current.smart && filterRef.current.search) {
+        return prev.map((i) => (i.id === image.id ? image : i))
+      }
+
       const rest = prev.filter((i) => i.id !== image.id)
       if (!matchesFilter(image, filterRef.current)) {
         return rest

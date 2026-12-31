@@ -6,7 +6,7 @@ Vite + React frontend, Axum/SQLx API, Postgres, and S3-compatible storage for im
 
 Copy `.env.example` to `.env` in the repo root. `DB_PORT`, `API_PORT`, `FRONTEND_PORT`, `WEB_PORT`, `S3_PORT` and `S3_CONSOLE_PORT` set the local ports; change them to avoid clashes with other services. `DB_DATA` and `S3_DATA` set where Postgres and object storage keep their data: a plain name (the default, `db-data`/`s3-data`) uses a Docker named volume, a path such as `./data/db` bind-mounts that directory. The `AWS_*` values point the API at object storage; swap them for real S3/R2 credentials in production and set `MEDIA_BASE_URL` to the bucket's public URL or CDN.
 
-The API embeds each image with [SigLIP2](https://huggingface.co/immich-app/ViT-B-16-SigLIP2__webli) on the CPU so similar images can be found (`GET /api/images/{id}/similar`). The model (370 MB) is downloaded on first use to `MODEL_DIR`, `api/models` by default.
+The API embeds each image with [SigLIP2](https://huggingface.co/immich-app/ViT-B-16-SigLIP2__webli) on the CPU, which powers similar images (`GET /api/images/{id}/similar`) and searching by description (`GET /api/images?smart=true&q=...`). The models (1.5 GB) are downloaded in the background to `MODEL_DIR`, `api/models` by default, and unloaded from memory when idle.
 
 ## Run with Docker
 

@@ -23,12 +23,14 @@ use crate::{
     processing,
     profiles::Profile,
     tags::{self, TagDto},
+    text,
 };
 
 pub const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 const MAX_DELETE_IMAGES: usize = 500;
 const DEFAULT_PAGE_SIZE: i64 = 100;
 const MAX_PAGE_SIZE: i64 = 200;
+const SMART_RESULTS: usize = 60;
 const DEFAULT_SIMILAR: usize = 24;
 const MAX_SIMILAR: usize = 100;
 const MAX_FILENAME_CHARS: usize = 255;
@@ -166,6 +168,7 @@ pub struct ListParams {
     tags: Option<String>,
     q: Option<String>,
     untagged: Option<bool>,
+    smart: Option<bool>,
     #[serde(default)]
     sort: Sort,
     after: Option<String>,
@@ -217,9 +220,71 @@ fn contains_pattern(q: &str) -> String {
     format!("%{escaped}%")
 }
 
+fn push_tag_filter(query: &mut QueryBuilder<Postgres>, tag_ids: Vec<Uuid>, untagged: bool) {
+    if !tag_ids.is_empty() {
+        let count = tag_ids.len() as i64;
+        query
+            .push(" AND id IN (SELECT image_id FROM image_tags WHERE tag_id = ANY(")
+            .push_bind(tag_ids)
+            .push(") GROUP BY image_id HAVING count(*) = ")
+            .push_bind(count)
+            .push(")");
+    }
+
+    if untagged {
+        query.push(" AND NOT EXISTS (SELECT 1 FROM image_tags WHERE image_id = images.id)");
+    }
+}
+
+async fn smart_search(
+    state: &AppState,
+    profile_id: Uuid,
+    q: &str,
+    tag_ids: Vec<Uuid>,
+    untagged: bool,
+) -> Result<Json<ImagePage>, ApiError> {
+    let text = text::clean(q);
+    if text.is_empty() {
+        return Ok(Json(ImagePage {
+            images: Vec::new(),
+            next: None,
+        }));
+    }
+
+    let target = state.text.clone().embed(text).await?;
+    let mut query = QueryBuilder::<Postgres>::new(
+        "SELECT e.image_id, e.embedding
+         FROM images JOIN image_embeddings e ON e.image_id = images.id WHERE e.model = ",
+    );
+    query
+        .push_bind(embeddings::MODEL)
+        .push(" AND profile_id = ")
+        .push_bind(profile_id);
+    push_tag_filter(&mut query, tag_ids, untagged);
+    let candidates: Vec<(Uuid, Vec<f32>)> = query.build_query_as().fetch_all(&state.pool).await?;
+
+    let ranked = embeddings::rank(&target, &candidates, SMART_RESULTS);
+    Ok(Json(ImagePage {
+        images: in_order(state, ranked.into_iter().map(|(id, _)| id).collect()).await?,
+        next: None,
+    }))
+}
+
+/// The images with these ids, in the order given.
+async fn in_order(state: &AppState, ids: Vec<Uuid>) -> Result<Vec<ImageDto>, ApiError> {
+    let rows: Vec<ImageRow> = sqlx::query_as(&format!(
+        "SELECT {SELECT_COLUMNS} FROM images WHERE id = ANY($1) ORDER BY array_position($1, id)"
+    ))
+    .bind(ids)
+    .fetch_all(&state.pool)
+    .await?;
+    to_dtos(state, rows).await
+}
+
 /// `?tags=a,b` returns only images that have all of the given tags.
 /// `?q=text` returns only images whose filename or a tag name contains the text.
 /// `?untagged=true` returns only images without tags.
+/// `?smart=true` with `q` returns the images that best fit its description instead, best first.
 /// `?sort=newest|oldest|name_asc|name_desc|largest|smallest|taken_newest|taken_oldest` orders the
 /// images, newest by default. Images without a taken time sort by their upload time.
 /// `?after=<cursor>` returns the page after the one whose `next` it was.
@@ -228,6 +293,15 @@ pub async fn list(
     profile: Profile,
     Query(params): Query<ListParams>,
 ) -> Result<Json<ImagePage>, ApiError> {
+    let tag_ids = parse_ids(params.tags.as_deref().unwrap_or_default(), "tag")?;
+    let untagged = params.untagged.unwrap_or_default();
+    let q = params.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    if params.smart.unwrap_or_default()
+        && let Some(q) = q
+    {
+        return smart_search(&state, profile.id, q, tag_ids, untagged).await;
+    }
+
     let sort = params.sort;
     let cursor = params
         .after
@@ -240,13 +314,7 @@ pub async fn list(
         .limit
         .unwrap_or(DEFAULT_PAGE_SIZE)
         .clamp(1, MAX_PAGE_SIZE);
-    let tag_ids = parse_ids(params.tags.as_deref().unwrap_or_default(), "tag")?;
-    let pattern = params
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty())
-        .map(contains_pattern);
+    let pattern = q.map(contains_pattern);
     let (key, (cursor_open, cursor_close)) = sort.key();
     let (dir, cmp) = if sort.descending() {
         ("DESC", "<")
@@ -258,15 +326,7 @@ pub async fn list(
         "SELECT {SELECT_COLUMNS} FROM images WHERE profile_id = "
     ));
     query.push_bind(profile.id);
-    if !tag_ids.is_empty() {
-        let count = tag_ids.len() as i64;
-        query
-            .push(" AND id IN (SELECT image_id FROM image_tags WHERE tag_id = ANY(")
-            .push_bind(tag_ids)
-            .push(") GROUP BY image_id HAVING count(*) = ")
-            .push_bind(count)
-            .push(")");
-    }
+    push_tag_filter(&mut query, tag_ids, untagged);
     if let Some(pattern) = pattern {
         query
             .push(" AND (original_filename ILIKE ")
@@ -285,9 +345,6 @@ pub async fn list(
             .push(format!("{cursor_close}, "))
             .push_bind(id)
             .push(")");
-    }
-    if params.untagged.unwrap_or_default() {
-        query.push(" AND NOT EXISTS (SELECT 1 FROM image_tags WHERE image_id = images.id)");
     }
     query
         .push(format!(" ORDER BY {key} {dir}, id {dir} LIMIT "))
@@ -331,16 +388,8 @@ pub async fn similar(
         .await?
         .ok_or_else(|| ApiError::conflict("image hasn't been analyzed yet"))?;
 
-    let ids: Vec<Uuid> = nearest.iter().map(|(id, _)| *id).collect();
-    let rows: Vec<ImageRow> = sqlx::query_as(&format!(
-        "SELECT {SELECT_COLUMNS} FROM images WHERE id = ANY($1) ORDER BY array_position($1, id)"
-    ))
-    .bind(ids)
-    .fetch_all(&state.pool)
-    .await?;
-
+    let images = in_order(&state, nearest.iter().map(|(id, _)| *id).collect()).await?;
     let scores: HashMap<Uuid, f32> = nearest.into_iter().collect();
-    let images = to_dtos(&state, rows).await?;
     Ok(Json(
         images
             .into_iter()

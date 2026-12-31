@@ -54,6 +54,8 @@ export const isSort = (value: string | null): value is Sort =>
 export type Filter = {
   tagIds: string[]
   search: string
+  // Search by what images look like rather than by filename and tag
+  smart: boolean
   untagged: boolean
   sort: Sort
 }
@@ -107,7 +109,7 @@ export type ImagePage = {
 }
 
 export async function listImages(
-  { tagIds, search, untagged, sort }: Filter,
+  { tagIds, search, smart, untagged, sort }: Filter,
   after?: string,
 ): Promise<ImagePage> {
   const params = new URLSearchParams()
@@ -117,6 +119,9 @@ export async function listImages(
 
   if (search) {
     params.set('q', search)
+    if (smart) {
+      params.set('smart', 'true')
+    }
   }
 
   if (untagged) {

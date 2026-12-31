@@ -27,6 +27,10 @@ impl ApiError {
         Self::Client(StatusCode::NOT_FOUND, msg.into())
     }
 
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Self::Client(StatusCode::SERVICE_UNAVAILABLE, msg.into())
+    }
+
     pub fn conflict(msg: impl Into<String>) -> Self {
         Self::Client(StatusCode::CONFLICT, msg.into())
     }

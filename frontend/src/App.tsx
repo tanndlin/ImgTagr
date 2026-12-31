@@ -31,6 +31,7 @@ function App({ profile, onSignOut }: Props) {
     setSearchInput,
     setSort,
     setTagIds,
+    toggleSmart,
     toggleTag,
     toggleUntagged,
     clearTags,
@@ -95,7 +96,14 @@ function App({ profile, onSignOut }: Props) {
       <UploadList uploads={uploads} />
       {error && <p className="error">{error}</p>}
 
-      <Toolbar search={searchInput} sort={filter.sort} onSearch={setSearchInput} onSort={setSort} />
+      <Toolbar
+        search={searchInput}
+        smart={filter.smart}
+        sort={filter.sort}
+        onSearch={setSearchInput}
+        onToggleSmart={toggleSmart}
+        onSort={setSort}
+      />
 
       <TagFilter
         tags={tags}
