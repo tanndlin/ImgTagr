@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react'
 import type { Image } from './api'
+import { SimilarImages } from './SimilarImages'
 
 const SWIPE_PX = 50
 
@@ -10,10 +11,11 @@ type Props = {
   images: Image[]
   index: number
   onIndex: (index: number) => void
+  onOpenSimilar: (images: Image[], index: number) => void
   onClose: () => void
 }
 
-export function Lightbox({ images, index, onIndex, onClose }: Props) {
+export function Lightbox({ images, index, onIndex, onOpenSimilar, onClose }: Props) {
   const image = images[index]
   const wrap = (delta: number) => (index + delta + images.length) % images.length
   const [lastDelta, setLastDelta] = useState(1)
@@ -197,6 +199,7 @@ export function Lightbox({ images, index, onIndex, onClose }: Props) {
       <div className="lightbox-caption">
         {image.original_filename ?? 'Untitled'} · {index + 1} / {images.length}
       </div>
+      <SimilarImages image={image} onOpen={onOpenSimilar} />
       <button className="lightbox-close" aria-label="Close" onClick={onClose}>
         ×
       </button>

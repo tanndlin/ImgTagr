@@ -134,6 +134,11 @@ export async function listImages(
   return parse(await fetch(`/api/images?${params}`))
 }
 
+// Best match first
+export async function listSimilar(id: string, limit: number): Promise<Image[]> {
+  return parse(await fetch(`/api/images/${id}/similar?limit=${limit}`))
+}
+
 export async function getStats(): Promise<Stats> {
   return parse(await fetch('/api/images/stats'))
 }

@@ -52,7 +52,10 @@ function App({ profile, onSignOut }: Props) {
   const { uploads, uploadFiles, maxSize, setMaxSize } = useUploads(placeImage)
   const { picked, pickedImages, togglePick, pickAll, clearPicked, unpick } = usePicked(images)
   const [viewing, setViewing] = useState<string>()
-  const viewingIndex = images.findIndex((i) => i.id === viewing)
+  // An image and its matches, which replace the gallery in the lightbox
+  const [similar, setSimilar] = useState<Image[]>()
+  const viewable = similar ?? images
+  const viewingIndex = viewable.findIndex((i) => i.id === viewing)
 
   async function deletePicked(targets: Image[]) {
     const noun = targets.length === 1 ? 'this image' : `these ${targets.length} images`
@@ -130,15 +133,23 @@ function App({ profile, onSignOut }: Props) {
 
       {viewingIndex !== -1 && (
         <Lightbox
-          images={images}
+          key={similar?.[0].id}
+          images={viewable}
           index={viewingIndex}
           onIndex={(index) => {
-            setViewing(images[index].id)
-            if (index >= images.length - 3) {
+            setViewing(viewable[index].id)
+            if (!similar && index >= images.length - 3) {
               loadMore()
             }
           }}
-          onClose={() => setViewing(undefined)}
+          onOpenSimilar={(matches, index) => {
+            setSimilar(matches)
+            setViewing(matches[index].id)
+          }}
+          onClose={() => {
+            setSimilar(undefined)
+            setViewing(undefined)
+          }}
         />
       )}
 
